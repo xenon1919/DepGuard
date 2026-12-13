@@ -24,6 +24,7 @@ FIRECRAWL_API_KEY = os.getenv("FIRECRAWL_API_KEY")
 EXA_MCP_URL = f"https://mcp.exa.ai/mcp?exaApiKey={EXA_API_KEY}"
 FIRECRAWL_MCP_URL = f"https://mcp.firecrawl.dev/{FIRECRAWL_API_KEY}/v2/mcp"
 NOTION_MCP_URL = "https://mcp.notion.com/mcp"
+LINEAR_MCP_URL = "https://mcp.linear.app/mcp"
 
 
 async def exa_search(query: str, num_results: int = 5) -> str:
@@ -52,6 +53,46 @@ async def firecrawl_scrape(url: str) -> str:
                     payload = json.loads(block.text)
                     return payload["markdown"]
             return ""
+
+
+async def linear_issue_exists(team: str, search_text: str, exact_title: str) -> bool:
+    """Dedup check: searches Linear for an issue with this exact title in
+    this team, so re-running an audit doesn't file the same ticket twice.
+
+    search_text and exact_title are deliberately separate: Linear's `query`
+    full-text search breaks on literal "[" / "]" characters (it silently
+    returns unrelated results instead of erroring), so we search on the
+    plain change title and only use the bracketed "[Vendor] ..." form for
+    the exact-match comparison against what's actually stored.
+    """
+    oauth_provider = await get_oauth_provider(LINEAR_MCP_URL, name="linear", port=8766)
+    http_client = http_client_for(oauth_provider)
+
+    async with streamable_http_client(LINEAR_MCP_URL, http_client=http_client) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            result = await session.call_tool("list_issues", {"team": team, "query": search_text})
+            for block in result.content:
+                if hasattr(block, "text"):
+                    payload = json.loads(block.text)
+                    return any(issue.get("title") == exact_title for issue in payload.get("issues", []))
+            return False
+
+
+async def linear_create_issue(team: str, title: str, description: str, priority: int) -> str:
+    """Files one Linear issue. Returns the raw tool result text."""
+    oauth_provider = await get_oauth_provider(LINEAR_MCP_URL, name="linear", port=8766)
+    http_client = http_client_for(oauth_provider)
+
+    async with streamable_http_client(LINEAR_MCP_URL, http_client=http_client) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            result = await session.call_tool(
+                "save_issue",
+                {"team": team, "title": title, "description": description, "priority": priority},
+            )
+            texts = [block.text for block in result.content if hasattr(block, "text")]
+            return "\n".join(texts)
 
 
 async def notion_create_page(title: str, markdown_content: str) -> str:
