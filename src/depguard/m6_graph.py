@@ -33,6 +33,8 @@ class GraphState(TypedDict):
     markdown: str
     changes: list[VendorChange]
     approved: bool
+    notion_result: str | None
+    linear_results: list[str]
 
 
 async def await_approval_node(state: GraphState) -> dict:
