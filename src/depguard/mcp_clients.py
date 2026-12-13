@@ -14,6 +14,8 @@ from dotenv import load_dotenv
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
+from depguard.oauth import get_oauth_provider, http_client_for
+
 load_dotenv()
 
 EXA_API_KEY = os.getenv("EXA_API_KEY")
@@ -21,6 +23,7 @@ FIRECRAWL_API_KEY = os.getenv("FIRECRAWL_API_KEY")
 
 EXA_MCP_URL = f"https://mcp.exa.ai/mcp?exaApiKey={EXA_API_KEY}"
 FIRECRAWL_MCP_URL = f"https://mcp.firecrawl.dev/{FIRECRAWL_API_KEY}/v2/mcp"
+NOTION_MCP_URL = "https://mcp.notion.com/mcp"
 
 
 async def exa_search(query: str, num_results: int = 5) -> str:
@@ -49,3 +52,20 @@ async def firecrawl_scrape(url: str) -> str:
                     payload = json.loads(block.text)
                     return payload["markdown"]
             return ""
+
+
+async def notion_create_page(title: str, markdown_content: str) -> str:
+    """Creates a private Notion page with the given title/content. Returns
+    the raw tool result text (which includes the new page's URL)."""
+    oauth_provider = await get_oauth_provider(NOTION_MCP_URL, name="notion")
+    http_client = http_client_for(oauth_provider)
+
+    async with streamable_http_client(NOTION_MCP_URL, http_client=http_client) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            result = await session.call_tool(
+                "notion-create-pages",
+                {"pages": [{"properties": {"title": title}, "content": markdown_content}]},
+            )
+            texts = [block.text for block in result.content if hasattr(block, "text")]
+            return "\n".join(texts)
